@@ -1,0 +1,82 @@
+plugins {
+    id 'fabric-loom' version '1.9.2'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+    include implementation('org.java-websocket:Java-WebSocket:1.6.0')
+    include implementation('com.google.zxing:core:3.5.3')
+
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+}
+
+processResources {
+    def resourceProperties = [
+            version: project.version,
+            minecraft_version: project.minecraft_version,
+            loader_version: project.loader_version,
+            fabric_api_version: project.fabric_api_version
+    ]
+    inputs.properties resourceProperties
+    filteringCharset = 'UTF-8'
+
+    filesMatching('fabric.mod.json') {
+        expand resourceProperties
+    }
+}
+
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+jar {
+    from('../LICENSE') {
+        rename { 'LICENSE_wolf-link' }
+    }
+    from('../THIRD_PARTY_NOTICES.md')
+}
+
+tasks.named('sourcesJar', Jar) {
+    from('../LICENSE')
+    from('../THIRD_PARTY_NOTICES.md')
+}
+
+tasks.named('wrapper', Wrapper) {
+    gradleVersion = '8.12'
+    distributionType = Wrapper.DistributionType.BIN
+    distributionUrl = 'https://downloads.gradle.org/distributions/gradle-8.12-bin.zip'
+    distributionSha256Sum = '7a00d51fb93147819aab76024feece20b6b84e420694101f276be952e08bef03'
+    networkTimeout = 80000
+}

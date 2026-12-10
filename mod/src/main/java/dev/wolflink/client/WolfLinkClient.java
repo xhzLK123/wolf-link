@@ -1,0 +1,238 @@
+package dev.wolflink.client;
+
+import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.NetworkInterface;
+import java.util.Collections;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+import dev.wolflink.LinkPayload;
+import dev.wolflink.WolfLink;
+import dev.wolflink.core.EffectEngine;
+import dev.wolflink.transport.AppBridge;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+
+public final class WolfLinkClient implements ClientModInitializer {
+    public static WolfLinkClient instance;
+    private ClientConfig config;
+    private EffectEngine engine;
+    private volatile AppBridge bridge;
+    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "wolf-link-watchdog");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private boolean roundActive;
+    private long scopeAt;
+    private long lastSequence = -1;
+    private long demoUntil;
+    private long connectionGeneration = -1;
+
+    public static long now() { return System.nanoTime() / 1_000_000; }
+
+    @Override
+    public void onInitializeClient() {
+        instance = this;
+        String loadError = null;
+        try {
+            config = ClientConfig.load();
+        } catch (IOException | RuntimeException error) {
+            config = new ClientConfig();
+            loadError = "配置加载失败，联动已关闭。原配置未覆盖：" + error.getMessage();
+            WolfLink.LOGGER.error("Invalid Wolf Link configuration; defaults kept in memory", error);
+        }
+        engine = new EffectEngine(new EffectEngine.Output() {
+            public boolean ready() { AppBridge current = bridge; return current != null && current.ready(); }
+            public void apply(int a, int b) { AppBridge current = bridge; if (current != null) current.apply(a, b); }
+            public void stop() { AppBridge current = bridge; if (current != null) current.stop(); }
+        }, config.settings(), WolfLinkClient::now);
+        engine.enable(config.enabled);
+        final String startupError = loadError;
+        ClientPlayNetworking.registerGlobalReceiver(LinkPayload.TYPE, (payload, context) ->
+                context.client().execute(() -> receive(payload)));
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+            resetGame();
+            if (startupError != null) tell(startupError);
+        });
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> resetGame());
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            long time = now();
+            boolean scopeFresh = roundActive && time - scopeAt >= 0 && time - scopeAt < 2500;
+            boolean demo = config.simulation && time < demoUntil;
+            engine.heartbeat(demo || (client.player != null && client.level != null && !client.isPaused() && scopeFresh));
+        });
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> WolfCommands.register(dispatcher));
+        worker.scheduleAtFixedRate(this::stepOutput, 100, 100, TimeUnit.MILLISECONDS);
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            disconnect();
+            worker.shutdownNow();
+        });
+    }
+
+    private void stepOutput() {
+        try {
+            AppBridge current = bridge;
+            if (current != null) {
+                long generation = current.sessionGeneration();
+                if (generation != connectionGeneration) {
+                    connectionGeneration = generation;
+                    engine.disarm("连接发生变化，请手动重新启用输出");
+                }
+            }
+            engine.step();
+        } catch (RuntimeException error) {
+            WolfLink.LOGGER.error("Wolf Link output stopped after failure", error);
+            try { engine.disarm("输出异常，已停用"); } catch (RuntimeException ignored) { }
+        }
+    }
+
+    private void receive(LinkPayload payload) {
+        if (payload.sequence() <= lastSequence) return;
+        lastSequence = payload.sequence();
+        scopeAt = now();
+        roundActive = payload.active();
+        Minecraft client = Minecraft.getInstance();
+        boolean valid = payload.active() && client.player != null && !client.isPaused();
+        engine.heartbeat(valid);
+        if ((payload.event().equals("hurt") || payload.event().equals("death")) && engine.trigger(payload.event())) {
+            worker.execute(this::stepOutput);
+        }
+    }
+
+    private void resetGame() {
+        roundActive = false;
+        scopeAt = 0;
+        lastSequence = -1;
+        demoUntil = 0;
+        engine.heartbeat(false);
+        engine.disarm("游戏连接已重置，请重新启用输出");
+    }
+
+    public synchronized void connect() {
+        if (bridge != null) {
+            tell("当前连接仍存在，请先断开连接，再重新启动");
+            return;
+        }
+        try {
+            String host = config.simulation ? "127.0.0.1"
+                    : (config.advertisedHost.isEmpty() ? findLanHost() : config.advertisedHost);
+            AppBridge next = new AppBridge(config.port, host, config.simulation);
+            next.start();
+            bridge = next;
+            connectionGeneration = next.sessionGeneration();
+            tell(config.simulation ? "模拟连接已启动，可使用 /wolf test hurt 或 /wolf test death"
+                    : "本机桥接已启动，在 /wolf 界面使用官方 App 扫码");
+        } catch (Exception error) {
+            WolfLink.LOGGER.error("Failed to start local App bridge", error);
+            tell("连接启动失败：" + error.getMessage());
+        }
+    }
+
+    public synchronized void disconnect() {
+        if (engine != null) engine.disarm("连接已停止");
+        AppBridge current = bridge;
+        bridge = null;
+        if (current != null) current.close();
+        demoUntil = 0;
+    }
+
+    public void enable(boolean enabled) {
+        config.enabled = enabled;
+        engine.enable(enabled);
+        save();
+    }
+
+    public void arm() {
+        tell(engine.arm() ? "输出已启用；随时使用 /wolf stop 停止" : engine.reason());
+    }
+
+    public void stop() {
+        demoUntil = 0;
+        engine.disarm("已手动停止");
+    }
+
+    public void simulate(String event) {
+        if (!config.simulation) {
+            tell("测试只允许在模拟模式下运行");
+            return;
+        }
+        if (!engine.enabled() || bridge == null || !bridge.ready()) {
+            tell("请先启用联动并启动模拟连接");
+            return;
+        }
+        demoUntil = now() + 5500;
+        engine.heartbeat(true);
+        if (engine.arm()) {
+            engine.trigger(event);
+            worker.execute(this::stepOutput);
+            tell("模拟事件：" + event + "（不会连接设备）");
+        }
+    }
+
+    public void setConfig(ClientConfig next) {
+        next.validate();
+        boolean reconnect = next.simulation != config.simulation || next.port != config.port
+                || !next.advertisedHost.equals(config.advertisedHost);
+        config = next;
+        applyConfig(reconnect);
+    }
+
+    public void applyConfig(boolean reconnect) {
+        config.validate();
+        engine.configure(config.settings());
+        engine.enable(config.enabled);
+        if (reconnect) disconnect();
+        save();
+    }
+
+    public void reload() {
+        try {
+            ClientConfig loaded = ClientConfig.load();
+            disconnect();
+            config = loaded;
+            engine.configure(loaded.settings());
+            engine.enable(loaded.enabled);
+            tell("配置已重新加载；需要重新连接并启用输出");
+        } catch (IOException | RuntimeException error) {
+            stop();
+            tell("配置无效，输出已停止：" + error.getMessage());
+        }
+    }
+
+    private void save() {
+        try { config.save(); }
+        catch (IOException | RuntimeException error) {
+            engine.disarm("配置保存失败，输出已停止");
+            tell("配置保存失败：" + error.getMessage());
+        }
+    }
+
+    public ClientConfig config() { return config; }
+    public EffectEngine engine() { return engine; }
+    public AppBridge bridge() { return bridge; }
+    public String status() { AppBridge current = bridge; return current == null ? "未连接" : current.status(); }
+
+    public static void tell(String message) {
+        Minecraft client = Minecraft.getInstance();
+        if (client.player != null) client.player.displayClientMessage(Component.literal("[Wolf Link] " + message), false);
+    }
+
+    private static String findLanHost() throws IOException {
+        for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+            if (!network.isUp() || network.isLoopback() || network.isVirtual()) continue;
+            for (var address : Collections.list(network.getInetAddresses())) {
+                if (address instanceof Inet4Address && address.isSiteLocalAddress()) return address.getHostAddress();
+            }
+        }
+        throw new IOException("未找到局域网 IPv4 地址，请使用 /wolf host 设置手机可访问的地址");
+    }
+}

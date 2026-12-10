@@ -1,0 +1,21 @@
+# Local build tools, caches, and generated files
+.cache/
+.tmp/
+.tools/
+.zcode/
+dist/
+**/.gradle/
+**/build/
+**/run/
+**/logs/
+*.log
+
+# Local editor and runtime configuration
+.idea/
+.vscode/
+*.iml
+**/config/wolf-link.json
+.env
+.env.*
+*.pem
+*.key
