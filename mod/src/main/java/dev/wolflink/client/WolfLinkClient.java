@@ -30,6 +30,8 @@ public final class WolfLinkClient implements ClientModInitializer {
     private EffectEngine engine;
     private final ClientEventDetector detector = new ClientEventDetector();
     private final ClientMatchContext matchContext = new ClientMatchContext();
+    private final ControlPanelOpener panelOpener = new ControlPanelOpener(() ->
+            Minecraft.getInstance().setScreen(new WolfLinkScreen(null)));
     private LocalPlayer observedPlayer;
     private ClientLevel observedLevel;
     private volatile AppBridge bridge;
@@ -62,11 +64,23 @@ public final class WolfLinkClient implements ClientModInitializer {
         engine.enable(config.enabled);
         final String startupError = loadError;
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+            panelOpener.cancel();
             resetGame();
             if (startupError != null) tell(startupError);
         });
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> resetGame());
-        ClientTickEvents.END_CLIENT_TICK.register(this::observeClientState);
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            panelOpener.cancel();
+            resetGame();
+        });
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            observeClientState(client);
+            try {
+                panelOpener.tick(client.player != null && client.level != null, client.screen == null);
+            } catch (RuntimeException error) {
+                LOGGER.error("Failed to open Wolf Link control panel", error);
+                tell("控制面板创建失败，请检查 logs/latest.log 中的 Wolf Link 错误");
+            }
+        });
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> WolfCommands.register(dispatcher));
         worker.scheduleAtFixedRate(this::stepOutput, 100, 100, TimeUnit.MILLISECONDS);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
@@ -127,6 +141,10 @@ public final class WolfLinkClient implements ClientModInitializer {
         demoUntil = 0;
         engine.heartbeat(false);
         engine.disarm("游戏连接已重置，请重新启用输出");
+    }
+
+    public void openControlPanel() {
+        panelOpener.request();
     }
 
     public synchronized void connect() {

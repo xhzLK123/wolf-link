@@ -6,7 +6,6 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
-import net.minecraft.client.Minecraft;
 
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument;
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal;
@@ -16,7 +15,7 @@ public final class WolfCommands {
 
     public static void register(CommandDispatcher<FabricClientCommandSource> dispatcher) {
         var root = literal("wolf").executes(context -> {
-            Minecraft.getInstance().execute(() -> Minecraft.getInstance().setScreen(new WolfLinkScreen(null)));
+            client().openControlPanel();
             return 1;
         });
         root.then(literal("connect").executes(context -> run(() -> client().connect())));

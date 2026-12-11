@@ -6,7 +6,9 @@
 
 目标环境：Minecraft **1.21.1**、Java **21**、Fabric Loader **0.19.3 或更高**、Fabric API **0.116.13+1.21.1 或兼容版本**。安装 StarRailExpress **4.5.0** 时，模组会利用其客户端可见的对局状态；StarRailExpress 不是本模组的硬性加载依赖。
 
-将 `mod/build/libs/wolf-link-1.0.0.jar` **只放入需要联动的客户端**的 `mods` 目录。服务器不需要安装 Wolf Link；没有本模组的其他玩家不会受到影响。
+将 `mod/build/libs/wolf-link-1.0.1.jar` **只放入需要联动的客户端**的 `mods` 目录。服务器不需要安装 Wolf Link；没有本模组的其他玩家不会受到影响。
+
+**1.0.1 修复说明：** 修复 `/wolf` 在命令执行期间立即打开面板、随后被聊天界面关闭操作覆盖的问题。现在等聊天界面关闭后的客户端 tick 再打开控制面板。升级时退出游戏，移除旧的 `wolf-link-1.0.0.jar`，换入 `wolf-link-1.0.1.jar` 后重启；不要同时保留两个版本。
 
 本项目没有修改列车源码或替换其 JAR；也不包含、发布 Dungeon-Minecraft 的源码或列车整合包。
 
@@ -81,7 +83,7 @@ test.cmd
 
 构建使用固定 Gradle 8.12、Loom 1.9.2、Java-WebSocket 1.6.0 和 ZXing core 3.5.3，不需要构建整套列车源码。`build.cmd` / `test.cmd` 将 Gradle 缓存和临时目录定向到父级项目目录，即本机 `D:\WOLF\.cache\gradle` 和 `D:\WOLF\.tmp`。产物位于 `mod/build/libs/`；源码包与测试报告也保留在项目内。构建通过后运行 `powershell -NoProfile -File .\package.ps1`，可将安装 JAR、源码 JAR、完整工程 ZIP、说明、许可证及 SHA-256 校验文件汇集到 `dist/`。
 
-当前共有 **109 项自动化规格验证**通过，验证类按职责命名为 `ClientEventDetectorSpecification`、`EffectEngineSpecification`、`AppBridgeSpecification`、`AppProtocolSpecification` 和 `StrengthAcknowledgementsSpecification`。使用模拟状态、模拟输出和本机假 App，只验证逻辑、握手与指令，不接触实体设备。游戏内安装、列车组件接口兼容性、实际状态识别和手机/设备配对仍需按上述步骤实机核验。
+当前共有 **116 项自动化规格验证**通过，验证类按职责命名为 `ClientEventDetectorSpecification`、`ControlPanelOpenerSpecification`、`EffectEngineSpecification`、`AppBridgeSpecification`、`AppProtocolSpecification` 和 `StrengthAcknowledgementsSpecification`。使用模拟状态、模拟输出和本机假 App，只验证逻辑、握手与指令，不接触实体设备。游戏内安装、列车组件接口兼容性、实际状态识别和手机/设备配对仍需按上述步骤实机核验。
 
 ## 来源与许可
 
