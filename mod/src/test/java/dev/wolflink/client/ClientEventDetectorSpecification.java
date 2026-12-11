@@ -1,173 +1,240 @@
 package dev.wolflink.client;
 
 import org.junit.jupiter.api.Test;
-
-import static dev.wolflink.client.ClientEventDetector.Event.DEATH;
-import static dev.wolflink.client.ClientEventDetector.Event.HURT;
-import static dev.wolflink.client.ClientEventDetector.Event.NONE;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static dev.wolflink.client.ClientEventDetector.Event.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 class ClientEventDetectorSpecification {
     private final ClientEventDetector detector = new ClientEventDetector();
 
-    private ClientEventDetector.Observation playing(float health, int hurtTime, long now) {
-        return detector.observe(true, false, true, false, health, hurtTime, now);
+    private ClientEventDetector.Observation alive(long now) {
+        return detector.observe(true, false, true, true, false, 20, now);
     }
 
     private ClientEventDetector.Observation spectator(long now) {
-        return detector.observe(true, false, true, true, 20, 0, now);
+        return detector.observe(true, false, true, true, true, 20, now);
     }
 
     @Test
-    void firstPlayableObservationOnlyEstablishesALifeBaseline() {
-        var baseline = playing(19, 8, 0);
-        assertEquals(NONE, baseline.event());
-        assertTrue(baseline.inRound());
-        assertTrue(baseline.outputScope());
-        assertTrue(baseline.newLife());
-        assertFalse(playing(19, 7, 50).newLife());
-    }
-
-    @Test
-    void healthDropAndDelayedAnimationAreMergedWithoutTriggeringOnDecay() {
-        playing(20, 0, 0);
-        assertEquals(HURT, playing(19, 0, 50).event());
-        assertEquals(NONE, playing(19, 10, 100).event());
-        assertEquals(NONE, playing(19, 8, 150).event());
-        assertEquals(NONE, playing(19, 0, 200).event());
-        assertEquals(HURT, playing(18, 10, 300).event());
-    }
-
-    @Test
-    void delayedHealthUpdateIsAlsoMergedWithTheOriginalAnimation() {
-        playing(20, 0, 0);
-        assertEquals(HURT, playing(20, 10, 50).event());
-        assertEquals(NONE, playing(18, 9, 100).event());
-        assertEquals(NONE, playing(18, 8, 150).event());
-    }
-
-    @Test
-    void separateAnimationAfterMergeWindowIsANewHit() {
-        playing(20, 0, 0);
-        assertEquals(HURT, playing(20, 10, 50).event());
-        assertEquals(NONE, playing(20, 0, 200).event());
-        assertEquals(HURT, playing(20, 10, 250).event());
-    }
-
-    @Test
-    void healingAndRepeatedStableStateCannotProduceHurt() {
-        playing(18, 0, 0);
-        assertEquals(NONE, playing(20, 0, 50).event());
-        assertEquals(NONE, playing(20, 0, 100).event());
-        assertEquals(NONE, playing(19.999f, 0, 150).event());
-    }
-
-    @Test
-    void spectatorTransitionProducesOneDeathEvenWhenHealthIsRestored() {
-        playing(20, 0, 0);
-        var death = spectator(50);
-        assertEquals(DEATH, death.event());
-        assertTrue(death.outputScope());
-        assertFalse(death.inRound());
+    void stateChangesWithoutPacketsNeverCreateHurtOrDeath() {
+        assertTrue(alive(0).newLife());
+        assertEquals(NONE, detector.observe(true, false, true, true, false, 10, 50).event());
         assertEquals(NONE, spectator(100).event());
-        assertEquals(NONE, spectator(150).event());
+        assertEquals(NONE, detector.observe(true, false, true, false, true, 0, 150).event());
     }
 
     @Test
-    void fatalHealthDropHasPriorityOverHurtInTheSameSample() {
-        playing(20, 0, 0);
-        assertEquals(DEATH, detector.observe(true, false, false, false, 0, 10, 50).event());
-        assertEquals(NONE, detector.observe(true, false, false, false, 0, 9, 100).event());
+    void damageWaitsForOneTickAndHealthFeedbackIsMerged() {
+        alive(0);
+        long session = detector.generation();
+        detector.damage(session, 10);
+        detector.health(session, 18, 20);
+        assertEquals(NONE, alive(40).event());
+        assertEquals(HURT, alive(60).event());
+        assertEquals(NONE, alive(70).event());
     }
 
     @Test
-    void zeroHealthIsTreatedAsDeathEvenBeforeTheAliveFlagChanges() {
-        playing(20, 0, 0);
-        assertEquals(DEATH, playing(0, 10, 50).event());
+    void healthPacketAloneCanReportAcceptedDamageButHealingCannot() {
+        alive(0);
+        long session = detector.generation();
+        detector.health(session, 18, 10);
+        assertEquals(HURT, alive(60).event());
+        detector.health(session, 20, 300);
+        assertEquals(NONE, alive(400).event());
     }
 
     @Test
-    void joiningAsSpectatorNeverCreatesADeath() {
-        assertEquals(NONE, spectator(0).event());
-        assertFalse(spectator(50).outputScope());
-        assertTrue(playing(20, 0, 100).newLife());
+    void independentDamageAfterMergeWindowProducesAnotherEvent() {
+        alive(0);
+        long session = detector.generation();
+        detector.damage(session, 10);
+        assertEquals(HURT, alive(60).event());
+        detector.damage(session, 209);
+        assertEquals(NONE, alive(260).event());
+        detector.damage(session, 310);
+        assertEquals(HURT, alive(360).event());
     }
 
     @Test
-    void deathScopeExpiresAfterFiveSecondsWithoutRepeatingTheDeath() {
-        playing(20, 0, 0);
+    void deathSuppressesHurtRegardlessOfPacketOrdering() {
+        for (boolean deathFirst : new boolean[]{false, true}) {
+            detector.reset("next scenario");
+            alive(0);
+            long session = detector.generation();
+            if (!deathFirst) detector.damage(session, 10);
+            detector.death(session, 20, "列车确认淘汰通知", true);
+            if (deathFirst) detector.damage(session, 30);
+            assertEquals(DEATH, spectator(50).event());
+            assertEquals(NONE, spectator(100).event());
+        }
+    }
+
+    @Test
+    void spectatorChangeBeforeTheExplicitDeathPacketDoesNotLoseEligibility() {
+        alive(0);
+        long session = detector.generation();
+        assertEquals(NONE, spectator(50).event());
+        detector.death(session, 60, "列车确认淘汰通知", true);
+        assertEquals(DEATH, spectator(100).event());
+    }
+
+    @Test
+    void stoppingPhaseBeforeExplicitFinishStillAllowsRecentlyEligibleDeath() {
+        alive(0);
+        long session = detector.generation();
+        detector.observe(true, false, false, true, true, 20, 50);
+        detector.death(session, 60, "列车确认淘汰通知", true);
+        assertEquals(DEATH, detector.observe(true, false, false, true, true, 20, 100).event());
+    }
+
+    @Test
+    void duplicateDeathIsSuppressedForTheSameLife() {
+        alive(0);
+        long session = detector.generation();
+        detector.death(session, 10, "列车确认淘汰通知", true);
+        assertEquals(DEATH, spectator(50).event());
+        detector.death(session, 60, "原版死亡通知", true);
+        assertEquals(NONE, spectator(100).event());
+        assertTrue(detector.diagnostic().contains("重复"));
+    }
+
+    @Test
+    void mobRiotEscapeNotificationDoesNotCreateDeath() {
+        alive(0);
+        detector.death(detector.generation(), 10, "列车确认淘汰通知", false);
+        assertEquals(NONE, spectator(50).event());
+        assertTrue(detector.diagnostic().contains("逃脱"));
+    }
+
+    @Test
+    void mobRiotZeroHealthAlsoHonorsTheDeathFilter() {
+        alive(0);
+        detector.health(detector.generation(), 0, 10, false);
+        assertEquals(NONE, spectator(50).event());
+    }
+
+    @Test
+    void revivalCreatesANewGenerationAndAllowsANewConfirmedDeath() {
+        alive(0);
+        long oldSession = detector.generation();
+        detector.death(oldSession, 10, "列车确认淘汰通知", true);
         spectator(50);
-        for (long now = 150; now < 5050; now += 100) {
-            var sample = spectator(now);
-            assertEquals(NONE, sample.event());
-            assertTrue(sample.outputScope());
+        assertTrue(alive(100).newLife());
+        assertNotEquals(oldSession, detector.generation());
+        detector.death(detector.generation(), 110, "列车确认淘汰通知", true);
+        assertEquals(DEATH, spectator(150).event());
+    }
+
+    @Test
+    void previousConnectionEventsAreIgnoredAfterReset() {
+        alive(0);
+        long oldSession = detector.generation();
+        detector.reset("断线");
+        alive(50);
+        detector.damage(oldSession, 60);
+        detector.death(oldSession, 60, "旧连接死亡", true);
+        detector.health(oldSession, 0, 60);
+        assertEquals(NONE, alive(150).event());
+    }
+
+    @Test
+    void explicitFinishCancelsPendingDeathAndGraceImmediately() {
+        alive(0);
+        detector.death(detector.generation(), 10, "列车确认淘汰通知", true);
+        detector.roundFinished();
+        var afterEnd = spectator(50);
+        assertEquals(NONE, afterEnd.event());
+        assertFalse(afterEnd.outputScope());
+        assertFalse(alive(100).outputScope());
+    }
+
+    @Test
+    void explicitStartClearsOldLifeAndRequiresFreshBaseline() {
+        alive(0);
+        detector.damage(detector.generation(), 10);
+        detector.roundStarted();
+        var baseline = alive(100);
+        assertTrue(baseline.newLife());
+        assertEquals(NONE, baseline.event());
+        assertTrue(baseline.outputScope());
+    }
+
+    @Test
+    void finishedRoundRejectsLateDeathWithoutReopening() {
+        alive(0);
+        detector.roundFinished();
+        detector.death(detector.generation(), 10, "晚到死亡通知", true);
+        assertFalse(spectator(50).outputScope());
+        assertTrue(detector.diagnostic().contains("对局已结束"));
+    }
+
+    @Test
+    void pauseAndLostWorldDropPendingEvents() {
+        for (boolean paused : new boolean[]{false, true}) {
+            detector.reset("new scenario");
+            alive(0);
+            detector.damage(detector.generation(), 10);
+            var suspended = detector.observe(paused, paused, true, true, false, 20, 50);
+            assertFalse(suspended.outputScope());
+            assertEquals(NONE, suspended.event());
+            assertTrue(alive(100).newLife());
+            assertEquals(NONE, alive(150).event());
         }
-        assertFalse(spectator(5050).outputScope());
-        assertEquals(NONE, spectator(5100).event());
     }
 
     @Test
-    void revivalStartsANewLifeWithoutSyntheticHurtAndAllowsAnotherDeath() {
-        playing(20, 0, 0);
-        spectator(10);
-        var revived = playing(19, 10, 20);
-        assertTrue(revived.newLife());
-        assertEquals(NONE, revived.event());
-        assertEquals(DEATH, spectator(30).event());
+    void staleEventAndStaleEligibilityDoNotCreateOutput() {
+        alive(0);
+        detector.damage(detector.generation(), 10);
+        assertEquals(NONE, alive(1011).event());
+        assertTrue(detector.diagnostic().contains("过期"));
+        detector.reset("new scenario");
+        alive(0);
+        spectator(50);
+        detector.death(detector.generation(), 1001, "晚到死亡", true);
+        assertEquals(NONE, spectator(1050).event());
     }
 
     @Test
-    void disconnectDropsEveryPreviousLifeAndPendingDeathScope() {
-        playing(20, 0, 0);
-        spectator(10);
-        var disconnected = detector.observe(false, false, false, false, 0, 0, 20);
-        assertEquals(NONE, disconnected.event());
-        assertFalse(disconnected.outputScope());
-        assertEquals(NONE, spectator(30).event());
-        assertFalse(spectator(40).outputScope());
-        assertTrue(playing(20, 0, 50).newLife());
+    void deathGraceLastsAtMostFiveSecondsWithoutRepeating() {
+        alive(0);
+        detector.death(detector.generation(), 10, "列车确认淘汰通知", true);
+        assertEquals(DEATH, spectator(50).event());
+        assertTrue(spectator(5009).outputScope());
+        assertFalse(spectator(5010).outputScope());
+        assertEquals(NONE, spectator(5050).event());
     }
 
     @Test
-    void pauseResetsTheBaselineAndCannotReplayADeathAfterResume() {
-        playing(20, 0, 0);
-        var paused = detector.observe(true, true, false, true, 0, 10, 50);
-        assertEquals(NONE, paused.event());
-        assertFalse(paused.outputScope());
-        assertEquals(NONE, spectator(100).event());
-        assertTrue(playing(20, 0, 150).newLife());
+    void joiningAsSpectatorNeverCreatesEligibilityOrDeath() {
+        spectator(0);
+        detector.death(detector.generation(), 10, "列车确认淘汰通知", true);
+        assertEquals(NONE, spectator(50).event());
+        assertFalse(spectator(100).outputScope());
     }
 
     @Test
-    void invalidHealthAndAnimationInputsFailClosed() {
-        for (float health : new float[]{Float.NaN, Float.POSITIVE_INFINITY, -1}) {
-            playing(20, 0, 0);
-            var invalid = playing(health, 0, 50);
-            assertEquals(NONE, invalid.event());
-            assertFalse(invalid.outputScope());
-            assertTrue(playing(20, 0, 100).newLife());
-            detector.reset();
+    void zeroHealthPacketIsADeathSignalInsteadOfHurt() {
+        alive(0);
+        detector.health(detector.generation(), 0, 10);
+        assertEquals(DEATH, spectator(50).event());
+    }
+
+    @Test
+    void invalidHealthPacketsCannotGenerateEffects() {
+        alive(0);
+        for (float value : new float[]{Float.NaN, Float.POSITIVE_INFINITY, -1}) {
+            detector.health(detector.generation(), value, 10);
+            assertEquals(NONE, alive(100).event());
         }
-        assertFalse(playing(20, -1, 150).outputScope());
     }
 
     @Test
-    void staleSamplesCannotReplayDamageAccumulatedDuringAStall() {
-        playing(20, 0, 0);
-        var stale = playing(15, 10, 1501);
-        assertEquals(NONE, stale.event());
-        assertFalse(stale.outputScope());
-        assertTrue(playing(15, 9, 1550).newLife());
-    }
-
-    @Test
-    void backwardsClockResetsWithoutGeneratingDamage() {
-        playing(20, 0, 500);
-        var backwards = playing(10, 10, 400);
-        assertEquals(NONE, backwards.event());
-        assertFalse(backwards.outputScope());
-        assertTrue(playing(10, 9, 450).newLife());
+    void eventOutcomeReportsExecutionAndRejectionSeparately() {
+        detector.outcome("列车确认淘汰通知", false, "App 未就绪");
+        assertTrue(detector.diagnostic().contains("App 未就绪"));
+        detector.outcome("原版伤害通知", true, "");
+        assertTrue(detector.diagnostic().contains("已执行"));
     }
 }

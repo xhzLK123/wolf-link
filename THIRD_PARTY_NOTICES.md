@@ -16,7 +16,7 @@ Wolf Link is an independently written Fabric extension licensed under GPL-3.0-on
 
 ## Reviewed projects and protocol documents
 
-- **StarRailExpress** (GPL-3.0-only): reviewed for client-visible game behavior and compatibility. The client-only mod does not bundle its classes or require its server-side APIs; StarRailExpress is an optional recommended mod for the client. https://github.com/catmoon-train/StarRailExpress
+- **StarRailExpress** (GPL-3.0-only): reviewed for the existing S2C elimination/match notifications and client-synchronized role/mode state. The client-only mod observes these existing messages without bundling SRE classes, replacing its handlers, or requiring a server addon. StarRailExpress remains an optional recommended client mod. https://github.com/catmoon-train/StarRailExpress
 - **Dungeon-Minecraft** (All Rights Reserved): reviewed as a behavioral reference for embedding a WebSocket server and pairing through the DG-Lab App. Its source, artwork and expression were not copied. https://github.com/zly2006/Dungeon-Minecraft
 - **DG-Lab Bluetooth protocol**: reviewed for device behavior, units, pulse timing, and distinctions between device versions. This mod's transport uses the official App Socket interface rather than implementing direct Bluetooth. Protocol documentation notes a separate authorization requirement for commercial use. https://github.com/dungeonlab-open/dglab-bluetooth-protocol
 - **DG-Lab WebSocket server documentation**: used as the wire-protocol reference. https://github.com/dungeonlab-open/dglab-websocket-server

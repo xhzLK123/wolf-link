@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "wolf_link_packet_audit",
+  "version": "1.0.0",
+  "name": "Wolf Link development packet audit",
+  "environment": "client",
+  "entrypoints": { "preLaunch": ["dev.wolflink.verification.PacketInjectionAudit"] }
+}

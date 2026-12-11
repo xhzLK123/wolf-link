@@ -3,12 +3,13 @@
   "id": "wolf_link",
   "version": "${version}",
   "name": "Wolf Link · 列车郊狼联动",
-  "description": "StarRailExpress 受击与淘汰联动，内置郊狼 App 扫码连接和模拟模式。",
+  "description": "纯客户端网络事件联动：监听列车淘汰与原版受伤通知，内置郊狼 App 扫码连接。",
   "license": "GPL-3.0-only",
   "environment": "client",
   "entrypoints": {
     "client": ["dev.wolflink.client.WolfLinkClient"]
   },
+  "mixins": [{ "config": "wolf-link.client.mixins.json", "environment": "client" }],
   "depends": {
     "fabricloader": ">=${loader_version}",
     "minecraft": "${minecraft_version}",

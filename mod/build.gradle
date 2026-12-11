@@ -57,6 +57,45 @@ processResources {
     }
 }
 
+sourceSets {
+    mixinAudit {
+        compileClasspath += sourceSets.main.runtimeClasspath
+    }
+}
+
+def packetAuditJar = tasks.register('packetAuditJar', Jar) {
+    dependsOn tasks.named('mixinAuditClasses')
+    archiveClassifier = 'packet-audit'
+    destinationDirectory = layout.buildDirectory.dir('verification')
+    from sourceSets.mixinAudit.output
+}
+
+def packetAuditOutput = new ByteArrayOutputStream()
+tasks.register('verifyPacketMixins', JavaExec) {
+    dependsOn tasks.named('classes'), packetAuditJar
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'net.fabricmc.loader.impl.launch.knot.KnotClient'
+    workingDir = layout.buildDirectory.dir('packet-audit-run').get().asFile
+    jvmArgs '-Dfabric.development=true', '-Dfabric.gameVersion=1.21.1', '-Xmx768m'
+    standardOutput = packetAuditOutput
+    doFirst {
+        workingDir.mkdirs()
+        packetAuditOutput.reset()
+        systemProperty 'fabric.addMods', packetAuditJar.get().archiveFile.get().asFile.absolutePath
+    }
+    doLast {
+        def output = packetAuditOutput.toString('UTF-8')
+        if (!output.contains('WOLF_LINK_PACKET_MIXINS_VERIFIED')) {
+            throw new GradleException('Packet mixin audit did not complete:\n' + output)
+        }
+        logger.lifecycle(output.trim())
+    }
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('verifyPacketMixins')
+}
+
 tasks.withType(AbstractArchiveTask).configureEach {
     preserveFileTimestamps = false
     reproducibleFileOrder = true

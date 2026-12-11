@@ -119,6 +119,19 @@ public final class EffectEngine {
         return heartbeatAt != Long.MIN_VALUE && now - heartbeatAt >= 0 && now - heartbeatAt <= 1500;
     }
 
+    public synchronized String rejectionReason(String value) {
+        if (!enabled) return "联动开关关闭";
+        if (!armed) return "尚未手动启用输出";
+        if (!gameActive) return "不在有效对局中";
+        if (!fresh(clock.getAsLong())) return "游戏心跳超时";
+        if (!output.ready()) return "App 尚未就绪或已断开";
+        if (!value.equals("hurt") && !value.equals("death")) return "未知事件";
+        if (value.equals("hurt") && effect.equals("death") && clock.getAsLong() < effectEnds) return "死亡效果优先";
+        if (value.equals("hurt") && lastHurt != Long.MIN_VALUE
+                && clock.getAsLong() - lastHurt < settings.cooldownMillis()) return "受击冷却中";
+        return "输出条件不满足";
+    }
+
     public synchronized boolean enabled() { return enabled; }
     public synchronized boolean armed() { return armed; }
     public synchronized String reason() { return reason; }

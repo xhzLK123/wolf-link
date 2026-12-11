@@ -26,8 +26,10 @@ public final class WolfCommands {
         root.then(literal("stop").executes(context -> run(() -> client().stop())));
         root.then(literal("reload").executes(context -> run(() -> client().reload())));
         root.then(literal("address").executes(context -> run(() -> client().showSocketAddress())));
-        root.then(literal("status").executes(context -> run(() ->
-                WolfLinkClient.tell(client().status() + " · " + client().engine().reason()))));
+        root.then(literal("status").executes(context -> run(() -> {
+            WolfLinkClient.tell(client().status() + " · " + client().engine().reason());
+            WolfLinkClient.tell(client().eventStatus());
+        })));
         root.then(literal("mode")
                 .then(literal("simulation").executes(context -> change(config -> config.simulation = true)))
                 .then(literal("app").executes(context -> change(config -> config.simulation = false))));

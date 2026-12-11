@@ -59,6 +59,8 @@ public final class WolfLinkScreen extends Screen {
         graphics.drawCenteredString(font, title, width / 2, 10, 0xFFDDA5);
         WolfLinkClient link = WolfLinkClient.instance;
         graphics.drawCenteredString(font, font.plainSubstrByWidth(link.status(), width - 20), width / 2, 28, 0xC1D7DC);
+        graphics.drawCenteredString(font, font.plainSubstrByWidth(link.eventStatus(), width - 20),
+                width / 2, height - 25, 0xC1D7DC);
         graphics.drawCenteredString(font, font.plainSubstrByWidth(link.engine().reason(), width - 20),
                 width / 2, height - 12, link.engine().armed() ? 0xFFD39A : 0xB8C2C9);
     }

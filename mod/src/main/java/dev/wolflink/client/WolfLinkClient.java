@@ -18,7 +18,9 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,6 +44,7 @@ public final class WolfLinkClient implements ClientModInitializer {
     });
     private long demoUntil;
     private long connectionGeneration = -1;
+    private volatile long networkEpoch;
 
     public static long now() { return System.nanoTime() / 1_000_000; }
 
@@ -92,9 +95,7 @@ public final class WolfLinkClient implements ClientModInitializer {
     private void observeClientState(Minecraft client) {
         long time = now();
         if (client.player == null || client.level == null) {
-            detector.reset();
-            observedPlayer = null;
-            observedLevel = null;
+            if (observedPlayer != null || observedLevel != null) resetGame();
             engine.heartbeat(false);
             return;
         }
@@ -104,18 +105,77 @@ public final class WolfLinkClient implements ClientModInitializer {
             observedLevel = client.level;
         }
         boolean paused = client.isPaused() || client.screen instanceof PauseScreen;
+        ClientMatchContext.State context = matchContext.read(client.player);
         ClientEventDetector.Observation observation = detector.observe(
-                matchContext.allows(client.player), paused, client.player.isAlive(), client.player.isSpectator(),
-                client.player.getHealth(), client.player.hurtTime, time);
+                context.compatible(), paused, context.activeParticipant(), client.player.isAlive(),
+                client.player.isSpectator(), client.player.getHealth(), time);
         if (observation.newLife()) engine.disarm("新的参战状态，请手动重新启用输出");
         boolean demo = config.simulation && time < demoUntil;
-        boolean outputScope = !paused && (demo || observation.outputScope());
-        engine.heartbeat(outputScope);
+        engine.heartbeat(!paused && (demo || observation.outputScope()));
         if (observation.event() != ClientEventDetector.Event.NONE) {
             String event = observation.event() == ClientEventDetector.Event.DEATH ? "death" : "hurt";
-            if (engine.trigger(event)) worker.execute(this::stepOutput);
+            boolean executed = engine.trigger(event);
+            detector.outcome(observation.source(), executed, engine.rejectionReason(event));
+            if (executed) worker.execute(this::stepOutput);
         }
     }
+
+    private boolean currentPacket(ClientPacketListener listener) {
+        Minecraft client = Minecraft.getInstance();
+        return client.isSameThread() && client.getConnection() == listener && client.player != null
+                && client.player == observedPlayer && client.level == observedLevel
+                && !client.isPaused() && !(client.screen instanceof PauseScreen);
+    }
+
+    public void onDamagePacket(ClientPacketListener listener, int entityId) {
+        if (!currentPacket(listener) || Minecraft.getInstance().player.getId() != entityId) return;
+        detector.damage(detector.generation(), now());
+    }
+
+    public void onHealthPacket(ClientPacketListener listener, float health) {
+        if (!currentPacket(listener)) return;
+        ClientMatchContext.State context = matchContext.read(Minecraft.getInstance().player);
+        detector.health(detector.generation(), health, now(), context.deathAllowed());
+    }
+
+    public void onVanillaDeathPacket(ClientPacketListener listener, int playerId) {
+        if (!currentPacket(listener) || Minecraft.getInstance().player.getId() != playerId) return;
+        ClientMatchContext.State context = matchContext.read(Minecraft.getInstance().player);
+        detector.death(detector.generation(), now(), "原版死亡通知", context.deathAllowed());
+    }
+
+    /** Called from the network thread; only immutable metadata crosses to the client thread. */
+    public void onSrePayload(Connection connection, String path) {
+        long epoch = networkEpoch;
+        long receivedAt = now();
+        Minecraft client = Minecraft.getInstance();
+        client.execute(() -> {
+            if (epoch != networkEpoch || now() - receivedAt > 1000 || client.getConnection() == null
+                    || client.getConnection().getConnection() != connection || client.player == null
+                    || client.level == null) return;
+            switch (path) {
+                case "on_game_started" -> {
+                    detector.roundStarted();
+                    demoUntil = 0;
+                    engine.disarm("收到列车开局通知，请重新启用输出");
+                    engine.heartbeat(false);
+                }
+                case "on_game_finished" -> {
+                    detector.roundFinished();
+                    demoUntil = 0;
+                    engine.disarm("收到列车结束通知，输出已停止");
+                    engine.heartbeat(false);
+                }
+                case "player_death" -> {
+                    if (!currentPacket(client.getConnection())) return;
+                    ClientMatchContext.State context = matchContext.read(client.player);
+                    detector.death(detector.generation(), receivedAt, "列车确认淘汰通知", context.deathAllowed());
+                }
+                default -> { }
+            }
+        });
+    }
+
 
     private void stepOutput() {
         try {
@@ -135,7 +195,8 @@ public final class WolfLinkClient implements ClientModInitializer {
     }
 
     private void resetGame() {
-        detector.reset();
+        networkEpoch++;
+        detector.reset("游戏连接或玩家实例已重置");
         observedPlayer = null;
         observedLevel = null;
         demoUntil = 0;
@@ -259,6 +320,9 @@ public final class WolfLinkClient implements ClientModInitializer {
     public EffectEngine engine() { return engine; }
     public AppBridge bridge() { return bridge; }
     public String status() { AppBridge current = bridge; return current == null ? "未连接" : current.status(); }
+    public String eventStatus() {
+        return matchContext.compatible() ? detector.diagnostic() : "列车同步接口不兼容，自动事件已关闭；请检查 logs/latest.log";
+    }
 
     public static void tell(String message) {
         Minecraft client = Minecraft.getInstance();
