@@ -6,9 +6,9 @@
 
 目标环境：Minecraft **1.21.1**、Java **21**、Fabric Loader **0.19.3 或更高**、Fabric API **0.116.13+1.21.1 或兼容版本**。安装 StarRailExpress **4.5.0** 时，模组会利用其客户端可见的对局状态；StarRailExpress 不是本模组的硬性加载依赖。
 
-将 `mod/build/libs/wolf-link-1.0.1.jar` **只放入需要联动的客户端**的 `mods` 目录。服务器不需要安装 Wolf Link；没有本模组的其他玩家不会受到影响。
+将 `mod/build/libs/wolf-link-1.0.2.jar` **只放入需要联动的客户端**的 `mods` 目录。服务器不需要安装 Wolf Link；没有本模组的其他玩家不会受到影响。
 
-**1.0.1 修复说明：** 修复 `/wolf` 在命令执行期间立即打开面板、随后被聊天界面关闭操作覆盖的问题。现在等聊天界面关闭后的客户端 tick 再打开控制面板。升级时退出游戏，移除旧的 `wolf-link-1.0.0.jar`，换入 `wolf-link-1.0.1.jar` 后重启；不要同时保留两个版本。
+**1.0.2 扫码兼容更新：** 默认二维码改用参考项目的原始 `ws://` 拼接格式，并提供“仅 Socket 地址”和官方编码格式两种备选。扫码界面直接显示完整 Socket 地址，可复制，也可用 `/wolf address` 查看；App 弹出“请输入网址”时，填写这个 `ws://...` 地址，不要填写 HTTPS 下载页链接。保留 1.0.1 的 `/wolf` 面板延迟打开修复。升级时退出游戏，移除旧版 Wolf Link JAR，换入 `wolf-link-1.0.2.jar` 后重启；不要同时保留多个版本。
 
 本项目没有修改列车源码或替换其 JAR；也不包含、发布 Dungeon-Minecraft 的源码或列车整合包。
 
@@ -27,7 +27,7 @@
 
 1. 在手机上的郊狼官方 App 中连接设备。使用支持 Socket 扫码功能的 App；具体设备型号能否使用此功能取决于 App，本扩展未将 V2/V3 直接蓝牙兼容性视作已验证事实。
 2. 电脑与手机连接同一局域网。打开 `/wolf`，切换“官方 App”模式，启动连接。
-3. 打开“扫码连接”，用官方 App 的扫码功能扫描游戏中的二维码。
+3. 打开“扫码连接”，在官方 App 的 **Socket V3** 入口扫码。默认使用兼容格式；若扫码后提示“请输入网址”，可点击界面的格式按钮切换为“仅 Socket”二维码再扫，或手动填写界面下方完整的 `ws://电脑局域网IP:2060/会话UUID`。同一按钮还可切换到官方文档的编码格式。**目前不实现 Socket V4 的握手，V4 入口不能直接使用。**
 4. App 完成绑定，并向模组报告通道强度与软上限后，连接才可用于输出。实际输出同时受模组上限、效果强度和 App 通道软上限限制。
 5. 进入列车有效对局，开启联动，再点击“启用输出”或输入 `/wolf arm`。重新连接、暂停、离开游戏、开始新局或修改配置后，都需要重新启用输出。
 6. 停止使用时点击“立即停止”，再断开连接。
@@ -48,6 +48,7 @@
 | `/wolf arm` | 手动启用输出，需要本地有效状态和就绪连接 |
 | `/wolf stop` | 立即停止、清空效果并停用输出 |
 | `/wolf status` | 查看当前连接与效果状态 |
+| `/wolf address` | 查看供 App 手动输入的完整 Socket 地址 |
 | `/wolf mode simulation` / `/wolf mode app` | 切换模式并断开旧连接 |
 | `/wolf test hurt` / `/wolf test death` | 仅模拟模式可用 |
 | `/wolf limit 10` | 设置总上限，范围 0–100 |
@@ -83,7 +84,7 @@ test.cmd
 
 构建使用固定 Gradle 8.12、Loom 1.9.2、Java-WebSocket 1.6.0 和 ZXing core 3.5.3，不需要构建整套列车源码。`build.cmd` / `test.cmd` 将 Gradle 缓存和临时目录定向到父级项目目录，即本机 `D:\WOLF\.cache\gradle` 和 `D:\WOLF\.tmp`。产物位于 `mod/build/libs/`；源码包与测试报告也保留在项目内。构建通过后运行 `powershell -NoProfile -File .\package.ps1`，可将安装 JAR、源码 JAR、完整工程 ZIP、说明、许可证及 SHA-256 校验文件汇集到 `dist/`。
 
-当前共有 **116 项自动化规格验证**通过，验证类按职责命名为 `ClientEventDetectorSpecification`、`ControlPanelOpenerSpecification`、`EffectEngineSpecification`、`AppBridgeSpecification`、`AppProtocolSpecification` 和 `StrengthAcknowledgementsSpecification`。使用模拟状态、模拟输出和本机假 App，只验证逻辑、握手与指令，不接触实体设备。游戏内安装、列车组件接口兼容性、实际状态识别和手机/设备配对仍需按上述步骤实机核验。
+当前共有 **122 项自动化规格验证**通过，验证类按职责命名为 `ClientEventDetectorSpecification`、`ControlPanelOpenerSpecification`、`EffectEngineSpecification`、`AppBridgeSpecification`、`AppPairingSpecification`、`AppProtocolSpecification` 和 `StrengthAcknowledgementsSpecification`。使用模拟状态、模拟输出和本机假 App，只验证逻辑、握手与指令，不接触实体设备。游戏内安装、列车组件接口兼容性、实际状态识别和手机/设备配对仍需按上述步骤实机核验。
 
 ## 来源与许可
 

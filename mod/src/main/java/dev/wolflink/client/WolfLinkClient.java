@@ -147,6 +147,15 @@ public final class WolfLinkClient implements ClientModInitializer {
         panelOpener.request();
     }
 
+    public void showSocketAddress() {
+        AppBridge current = bridge;
+        if (current == null || current.simulation()) {
+            tell("请先切换到 App 模式并启动连接");
+            return;
+        }
+        tell("在 App 的 Socket V3 中输入完整地址：" + current.socketUrl());
+    }
+
     public synchronized void connect() {
         if (bridge != null) {
             tell("当前连接仍存在，请先断开连接，再重新启动");

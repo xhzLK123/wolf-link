@@ -25,6 +25,7 @@ public final class WolfCommands {
         root.then(literal("arm").executes(context -> run(() -> client().arm())));
         root.then(literal("stop").executes(context -> run(() -> client().stop())));
         root.then(literal("reload").executes(context -> run(() -> client().reload())));
+        root.then(literal("address").executes(context -> run(() -> client().showSocketAddress())));
         root.then(literal("status").executes(context -> run(() ->
                 WolfLinkClient.tell(client().status() + " · " + client().engine().reason()))));
         root.then(literal("mode")

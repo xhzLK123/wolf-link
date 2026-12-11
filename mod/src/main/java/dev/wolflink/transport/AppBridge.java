@@ -47,7 +47,9 @@ public final class AppBridge implements EffectEngine.Output, AutoCloseable {
     private final int port;
     private final boolean simulation;
     private final String token = UUID.randomUUID().toString();
+    private final String socketUrl;
     private final String pairingUrl;
+    private final String encodedPairingUrl;
     private final Timeouts timeouts;
     private final StrengthAcknowledgements acknowledgements = new StrengthAcknowledgements();
     private volatile boolean ready;
@@ -106,8 +108,10 @@ public final class AppBridge implements EffectEngine.Output, AutoCloseable {
                     || !socket.getPath().equals("/" + token) || socket.getQuery() != null || socket.getFragment() != null) {
                 throw new IllegalArgumentException("Invalid advertised host");
             }
-            pairingUrl = "https://www.dungeon-lab.com/app-download.php#DGLAB-SOCKET#"
-                    + URLEncoder.encode(socket.toASCIIString(), StandardCharsets.UTF_8).replace("+", "%20");
+            socketUrl = socket.toASCIIString();
+            String prefix = "https://www.dungeon-lab.com/app-download.php#DGLAB-SOCKET#";
+            pairingUrl = prefix + socketUrl;
+            encodedPairingUrl = prefix + URLEncoder.encode(socketUrl, StandardCharsets.UTF_8).replace("+", "%20");
         } catch (URISyntaxException e) {
             throw new IllegalArgumentException("Invalid advertised host", e);
         }
@@ -226,7 +230,9 @@ public final class AppBridge implements EffectEngine.Output, AutoCloseable {
     }
 
     public long sessionGeneration() { return generation; }
+    public String socketUrl() { return socketUrl; }
     public String pairingUrl() { return pairingUrl; }
+    public String encodedPairingUrl() { return encodedPairingUrl; }
     public String status() { return status; }
     public boolean simulation() { return simulation; }
 
