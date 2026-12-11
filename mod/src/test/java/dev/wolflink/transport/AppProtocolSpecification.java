@@ -8,7 +8,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class AppProtocolTest {
+class AppProtocolSpecification {
     private static final String APP = "0ab794e4-0829-41ed-b515-89dd7da10bd2";
     private static final String TARGET = "ce22c03d-667b-4155-9397-8a78d822d688";
 

@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class EffectEngineTest {
+class EffectEngineSpecification {
     private static final EffectEngine.Settings DEFAULTS =
             new EffectEngine.Settings(10, 5, 8, 400, 1000, 600, true, false);
     private static final Frame ZERO = new Frame(0, 0);

@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class StrengthAcknowledgementsTest {
+class StrengthAcknowledgementsSpecification {
     @Test
     void acceptsOnlySentStrengthsAndDiscardsOldAllowanceAfterNewestTargetAcknowledges() {
         StrengthAcknowledgements window = new StrengthAcknowledgements();

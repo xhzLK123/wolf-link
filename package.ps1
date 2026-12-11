@@ -21,7 +21,7 @@ New-Item -ItemType Directory -Path $stagedMod -Force | Out-Null
 foreach ($name in @('src', 'gradle', 'gradlew', 'gradlew.bat', 'build.gradle', 'settings.gradle', 'gradle.properties', '.gitignore')) {
     Copy-Item -LiteralPath (Join-Path (Join-Path $projectRoot 'mod') $name) -Destination $stagedMod -Recurse
 }
-foreach ($name in @('build.cmd', 'test.cmd', 'package.ps1', 'README.zh-CN.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
+foreach ($name in @('.gitignore', '.gitattributes', 'build.cmd', 'test.cmd', 'package.ps1', 'README.md', 'README.zh-CN.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
     Copy-Item -LiteralPath (Join-Path $projectRoot $name) -Destination $stagedProject
 }
 Compress-Archive -LiteralPath $stagedProject -DestinationPath (Join-Path $outputRoot 'wolf-link-1.0.0-project.zip') -Force

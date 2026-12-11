@@ -29,6 +29,7 @@ dependencies {
 
 tasks.withType(Test).configureEach {
     useJUnitPlatform()
+    include '**/*Specification.class'
 }
 
 java {

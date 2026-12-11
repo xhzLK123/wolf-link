@@ -27,7 +27,7 @@ import java.util.function.Predicate;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(15)
-class AppBridgeTest {
+class AppBridgeSpecification {
     private static final AppBridge.Timeouts TEST_TIMES = new AppBridge.Timeouts(250, 2000, 2000, 2000);
 
     @Test

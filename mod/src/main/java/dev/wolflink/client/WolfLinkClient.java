@@ -8,8 +8,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-import dev.wolflink.LinkPayload;
-import dev.wolflink.WolfLink;
 import dev.wolflink.core.EffectEngine;
 import dev.wolflink.transport.AppBridge;
 import net.fabricmc.api.ClientModInitializer;
@@ -17,23 +15,29 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public final class WolfLinkClient implements ClientModInitializer {
+    public static final Logger LOGGER = LoggerFactory.getLogger("wolf_link");
     public static WolfLinkClient instance;
     private ClientConfig config;
     private EffectEngine engine;
+    private final ClientEventDetector detector = new ClientEventDetector();
+    private final ClientMatchContext matchContext = new ClientMatchContext();
+    private LocalPlayer observedPlayer;
+    private ClientLevel observedLevel;
     private volatile AppBridge bridge;
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "wolf-link-watchdog");
         thread.setDaemon(true);
         return thread;
     });
-    private boolean roundActive;
-    private long scopeAt;
-    private long lastSequence = -1;
     private long demoUntil;
     private long connectionGeneration = -1;
 
@@ -48,7 +52,7 @@ public final class WolfLinkClient implements ClientModInitializer {
         } catch (IOException | RuntimeException error) {
             config = new ClientConfig();
             loadError = "配置加载失败，联动已关闭。原配置未覆盖：" + error.getMessage();
-            WolfLink.LOGGER.error("Invalid Wolf Link configuration; defaults kept in memory", error);
+            LOGGER.error("Invalid Wolf Link configuration; defaults kept in memory", error);
         }
         engine = new EffectEngine(new EffectEngine.Output() {
             public boolean ready() { AppBridge current = bridge; return current != null && current.ready(); }
@@ -57,25 +61,46 @@ public final class WolfLinkClient implements ClientModInitializer {
         }, config.settings(), WolfLinkClient::now);
         engine.enable(config.enabled);
         final String startupError = loadError;
-        ClientPlayNetworking.registerGlobalReceiver(LinkPayload.TYPE, (payload, context) ->
-                context.client().execute(() -> receive(payload)));
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             resetGame();
             if (startupError != null) tell(startupError);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> resetGame());
-        ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            long time = now();
-            boolean scopeFresh = roundActive && time - scopeAt >= 0 && time - scopeAt < 2500;
-            boolean demo = config.simulation && time < demoUntil;
-            engine.heartbeat(demo || (client.player != null && client.level != null && !client.isPaused() && scopeFresh));
-        });
+        ClientTickEvents.END_CLIENT_TICK.register(this::observeClientState);
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> WolfCommands.register(dispatcher));
         worker.scheduleAtFixedRate(this::stepOutput, 100, 100, TimeUnit.MILLISECONDS);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             disconnect();
             worker.shutdownNow();
         });
+    }
+
+    private void observeClientState(Minecraft client) {
+        long time = now();
+        if (client.player == null || client.level == null) {
+            detector.reset();
+            observedPlayer = null;
+            observedLevel = null;
+            engine.heartbeat(false);
+            return;
+        }
+        if (observedPlayer != client.player || observedLevel != client.level) {
+            resetGame();
+            observedPlayer = client.player;
+            observedLevel = client.level;
+        }
+        boolean paused = client.isPaused() || client.screen instanceof PauseScreen;
+        ClientEventDetector.Observation observation = detector.observe(
+                matchContext.allows(client.player), paused, client.player.isAlive(), client.player.isSpectator(),
+                client.player.getHealth(), client.player.hurtTime, time);
+        if (observation.newLife()) engine.disarm("新的参战状态，请手动重新启用输出");
+        boolean demo = config.simulation && time < demoUntil;
+        boolean outputScope = !paused && (demo || observation.outputScope());
+        engine.heartbeat(outputScope);
+        if (observation.event() != ClientEventDetector.Event.NONE) {
+            String event = observation.event() == ClientEventDetector.Event.DEATH ? "death" : "hurt";
+            if (engine.trigger(event)) worker.execute(this::stepOutput);
+        }
     }
 
     private void stepOutput() {
@@ -90,28 +115,15 @@ public final class WolfLinkClient implements ClientModInitializer {
             }
             engine.step();
         } catch (RuntimeException error) {
-            WolfLink.LOGGER.error("Wolf Link output stopped after failure", error);
+            LOGGER.error("Wolf Link output stopped after failure", error);
             try { engine.disarm("输出异常，已停用"); } catch (RuntimeException ignored) { }
         }
     }
 
-    private void receive(LinkPayload payload) {
-        if (payload.sequence() <= lastSequence) return;
-        lastSequence = payload.sequence();
-        scopeAt = now();
-        roundActive = payload.active();
-        Minecraft client = Minecraft.getInstance();
-        boolean valid = payload.active() && client.player != null && !client.isPaused();
-        engine.heartbeat(valid);
-        if ((payload.event().equals("hurt") || payload.event().equals("death")) && engine.trigger(payload.event())) {
-            worker.execute(this::stepOutput);
-        }
-    }
-
     private void resetGame() {
-        roundActive = false;
-        scopeAt = 0;
-        lastSequence = -1;
+        detector.reset();
+        observedPlayer = null;
+        observedLevel = null;
         demoUntil = 0;
         engine.heartbeat(false);
         engine.disarm("游戏连接已重置，请重新启用输出");
@@ -132,7 +144,7 @@ public final class WolfLinkClient implements ClientModInitializer {
             tell(config.simulation ? "模拟连接已启动，可使用 /wolf test hurt 或 /wolf test death"
                     : "本机桥接已启动，在 /wolf 界面使用官方 App 扫码");
         } catch (Exception error) {
-            WolfLink.LOGGER.error("Failed to start local App bridge", error);
+            LOGGER.error("Failed to start local App bridge", error);
             tell("连接启动失败：" + error.getMessage());
         }
     }
